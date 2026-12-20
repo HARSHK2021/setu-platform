@@ -13,7 +13,29 @@ if (!process.env.JWT_SECRET) {
 }
 
 const app = express();
-app.use(cors({ origin: process.env.CLIENT_URL ? process.env.CLIENT_URL.split(',') : true }));
+
+// CORS: allow configured origins (comma-separated CLIENT_URL) or all origins in dev.
+// vercel.json also sets CORS headers at the edge for production — Express handles local dev.
+const allowedOrigins = process.env.CLIENT_URL
+  ? process.env.CLIENT_URL.split(',').map((o) => o.trim())
+  : null;
+
+app.use(
+  cors({
+    origin: allowedOrigins
+      ? (origin, cb) => {
+          if (!origin) return cb(null, true); // curl / Postman / server-to-server
+          if (allowedOrigins.includes(origin)) return cb(null, true);
+          cb(new Error(`CORS: origin ${origin} not allowed`));
+        }
+      : true,
+    credentials: true,
+  })
+);
+
+// Handle preflight for all routes explicitly
+app.options('*', cors());
+
 app.use(express.json({ limit: '1mb' }));
 app.use(morgan('dev'));
 
@@ -30,9 +52,6 @@ app.use('/api/admin', protect, authorize('admin'), require('./routes/admin'));
 app.use(notFound);
 app.use(errorHandler);
 
-// In serverless environments (Vercel), connectDB is called per-request via the
-// exported handler. For traditional Node (local dev / Railway / Render) we still
-// call listen() so the server works as before.
 let dbReady = false;
 
 async function ensureDB() {
