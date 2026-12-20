@@ -30,16 +30,42 @@ app.use('/api/admin', protect, authorize('admin'), require('./routes/admin'));
 app.use(notFound);
 app.use(errorHandler);
 
-const PORT = process.env.PORT || 5000;
-connectDB()
-  .then(async () => {
+// In serverless environments (Vercel), connectDB is called per-request via the
+// exported handler. For traditional Node (local dev / Railway / Render) we still
+// call listen() so the server works as before.
+let dbReady = false;
+
+async function ensureDB() {
+  if (!dbReady) {
+    await connectDB();
     if (process.env.AUTO_SEED !== 'false' && (await User.countDocuments()) === 0) {
       console.log('Empty database - seeding demo data...');
       await require('./seed').seedData();
     }
-    app.listen(PORT, () => console.log(`Setu API running on http://localhost:${PORT}`));
-  })
-  .catch((err) => {
-    console.error('Failed to start server:', err.message);
-    process.exit(1);
-  });
+    dbReady = true;
+  }
+}
+
+// Serverless export (Vercel)
+module.exports = async (req, res) => {
+  try {
+    await ensureDB();
+  } catch (err) {
+    console.error('DB connection failed:', err.message);
+    return res.status(500).json({ message: 'Database connection failed' });
+  }
+  return app(req, res);
+};
+
+// Traditional server (local dev, Render, Railway, etc.)
+if (require.main === module) {
+  const PORT = process.env.PORT || 5000;
+  ensureDB()
+    .then(() => {
+      app.listen(PORT, () => console.log(`Setu API running on http://localhost:${PORT}`));
+    })
+    .catch((err) => {
+      console.error('Failed to start server:', err.message);
+      process.exit(1);
+    });
+}
